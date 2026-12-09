@@ -10,7 +10,26 @@ a shell am start -W -n com.gathin.tvhome/.MainActivity | grep -q 'Status: ok' ||
 a shell pm grant com.gathin.tvhome android.permission.ACCESS_FINE_LOCATION
 say "Optimizando para el procesador del TV (1-2 min) ..." 36
 a shell cmd package compile -m speed -f com.gathin.tvhome >/dev/null
-a shell settings put secure enabled_accessibility_services com.gathin.tvhome/.HomeKeyService
+# Botones del control (Netflix, YouTube, engranaje): servicio de accesibilidad HomeKeyService.
+# TCL bloquea el arranque de apps al encender sin AUTO_START (o APP_AUTO_START); sin write-settings el permiso se
+# pierde en el siguiente reinicio. WRITE_SECURE_SETTINGS deja que Lumen vuelva a encender el servicio si una
+# limpieza, un corte de luz o un reinicio lo apagan (ServiceRepair).
+SVC=com.gathin.tvhome/.HomeKeyService
+a shell cmd appops set com.gathin.tvhome AUTO_START allow 2>/dev/null
+a shell cmd appops set com.gathin.tvhome APP_AUTO_START allow 2>/dev/null
+a shell appops write-settings 2>/dev/null
+a shell pm grant com.gathin.tvhome android.permission.WRITE_SECURE_SETTINGS
+LISTA=$(adb -s "$TV" shell settings get secure enabled_accessibility_services | tr -d "\r")
+case "$LISTA" in
+  *HomeKeyService*)
+    # Ya estaba: se quita y se vuelve a poner para que Android borre la marca de "servicio caido" y lo enlace.
+    a shell settings delete secure enabled_accessibility_services
+    a shell settings put secure accessibility_enabled 0
+    sleep 1
+    a shell settings put secure enabled_accessibility_services "$LISTA";;
+  null|"") a shell settings put secure enabled_accessibility_services "$SVC";;
+  *) a shell settings put secure enabled_accessibility_services "$LISTA:$SVC";;
+esac
 a shell settings put secure accessibility_enabled 1
 SS=$(adb -s "$TV" shell settings get secure screensaver_components | tr -d "\r")
 case "$SS" in com.gathin.tvhome/*) ;; *) [ -f "$HERE/deshacer-salvapantallas.txt" ] || echo "$SS" > "$HERE/deshacer-salvapantallas.txt";; esac

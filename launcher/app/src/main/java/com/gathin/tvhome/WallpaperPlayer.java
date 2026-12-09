@@ -33,6 +33,8 @@ final class WallpaperPlayer {
     private boolean closed;
     private boolean loading;
     private String displayed = "";
+    /** The picture was dropped by releaseForMemoryPressure and start() must decode it again. */
+    private boolean released;
 
     WallpaperPlayer(Context context, FrameLayout root, Config config) {
         this.root = root;
@@ -87,7 +89,23 @@ final class WallpaperPlayer {
 
     void start() {
         active = true;
+        // Released for memory while Home was away: decode it again now, before the first frame, as at Home's start.
+        if (released && !closed) {
+            released = false;
+            showFirst();
+        }
         update();
+    }
+
+    /**
+     * Low memory while Home is in the background: drop the picture; start() decodes it again. Not recycled here:
+     * the renderer may still hold a queued frame that uses it, so Android frees it once nothing draws it.
+     */
+    void releaseForMemoryPressure() {
+        if (closed || active || image.getDrawable() == null) return;
+        image.setImageDrawable(null);
+        displayed = "";
+        released = true;
     }
 
     void stop() {

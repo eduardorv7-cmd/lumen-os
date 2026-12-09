@@ -52,6 +52,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.SoundEffectConstants;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.animation.AnimationUtils;
 import android.view.animation.LayoutAnimationController;
@@ -193,6 +194,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private UiSounds sounds;
     /** When the last D-pad key went down: a focus change this soon after it is the remote's move, not code's. */
     private long navKeyAt;
+    /** ui_sounds' focus listener; removed in onDestroy, since recreate() keeps the window and its listener list. */
+    private ViewTreeObserver.OnGlobalFocusChangeListener soundFocusListener;
+    /** Between onStart and onStop: Home is on screen, so memory pressure never takes the tiles away. */
+    private boolean started;
     private TextView splashName;
     /** The Lumen OS boot animation (config.xml lumen_splash), drawn instead of the plain name. */
     private LumenSplash lumen;
@@ -453,9 +458,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         splashName = findViewById(R.id.splashName);
         if (cfg.uiSounds) {
             sounds = new UiSounds(this);
-            root.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> {
-                if (was != null && now != null && SystemClock.elapsedRealtime() - navKeyAt < 300) sounds.move();
-            });
+            soundFocusListener = (was, now) -> {
+                if (was != null && now != null && SystemClock.elapsedRealtime() - navKeyAt < 300 && sounds != null) sounds.move();
+            };
+            root.getViewTreeObserver().addOnGlobalFocusChangeListener(soundFocusListener);
         }
         bootSplash = cfg.bootSplash;
         if (bootSplash) {
@@ -710,18 +716,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         if (festive) applyFestiveSkin((TextView) btnInputs, (TextView) btnSettings);
 
-        // Hide the glass when focus leaves the tiles.
-        getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener((oldF, newF) -> {
-            boolean onTile = newF != null && newF.getId() == R.id.card;
-            if (!onTile) hideGlass();
-        });
+        // Hide the glass when focus leaves the tiles (removed again in onDestroy).
+        getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(glassFocusListener);
 
         packageFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
         packageFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
         packageFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
         packageFilter.addDataScheme("package");
 
-        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        // From the application context: a ConnectivityManager made from the activity keeps that activity (its static
+        // sInstance and the callback Messenger), so every recreate() left the earlier Home in memory.
+        ConnectivityManager cm = getApplicationContext().getSystemService(ConnectivityManager.class);
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
         if (tim != null) tim.registerCallback(inputCallback, handler);
         if (cm != null) {
@@ -731,6 +736,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                     .build(), vpnCallback);
         }
+        // The remote's buttons: put HomeKeyService back if a force stop, a power cut or a reboot took it off. A
+        // settings read when nothing is missing, so every start checks (also one restored after the process died).
+        ServiceRepair.restore(this);
         // Not after recreate(): the launch intent survives it and would open the settings again.
         if (savedInstanceState == null) openLauncherSettingsIfAsked(getIntent());
     }
@@ -761,6 +769,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onStart() {
         super.onStart();
+        started = true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(packageReceiver, packageFilter, Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -785,6 +794,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             handler.removeCallbacks(weatherTick);
             weather.update(this::showWeather);
             handler.postDelayed(weatherTick, 30 * 60_000L);
+        }
+        if (grid.getAdapter() == null) {
+            // Dropped by onTrimMemory while Home was away: build the tiles again.
+            grid.setAdapter(adapter);
+            rebuildOnResume = true;
         }
         if (rebuildOnResume) {
             tilesReady = false;
@@ -940,9 +954,46 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onStop() {
         super.onStop();
+        started = false;
         unregisterReceiver(packageReceiver);
         rebuildOnResume = true;
+        // With the remote's helper (HomeKeyService) on, the process counts as foreground: Android sends RUNNING_LOW
+        // once, often while Home is still in front (which keeps everything), and calls onTrimMemory again only when
+        // the level changes. Read the level now that Home is gone, so the tiles go even when the call came too early.
+        android.app.ActivityManager.RunningAppProcessInfo state = new android.app.ActivityManager.RunningAppProcessInfo();
+        android.app.ActivityManager.getMyMemoryState(state);
+        if (MemoryTrimPolicy.shouldRelease(state.lastTrimLevel, started)) onTrimMemory(state.lastTrimLevel);
     }
+
+    /**
+     * The TV is short of memory while Home is in the background (an app is playing): let go of the tiles' artwork,
+     * the shelf's pictures and the wallpaper, and build them again when Home comes back. Not at UI_HIDDEN, the
+     * ordinary trip to an app, where keeping everything is what makes the return instant.
+     */
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // RUNNING_LOW and CRITICAL also arrive while Home is visible (the helper keeps the process in the
+        // foreground); never blank the screen the owner is looking at.
+        if (!MemoryTrimPolicy.shouldRelease(level, started) || grid == null || adapter == null) return;
+        if (grid.getAdapter() == null) return;   // already released
+        adapter.clear();
+        // Detach the adapter too: with Home stopped no layout pass runs, so the tile views (and the banners
+        // they hold) would stay attached until Home comes back. setAdapter(null) recycles them now.
+        grid.setAdapter(null);
+        grid.getRecycledViewPool().clear();
+        heroArtCache.clear();
+        heroArtKey = null;
+        if (picks != null) picks.releaseMemory();
+        wallpaperPlayer.releaseForMemoryPressure();
+        rebuildOnResume = true;
+    }
+
+    /** Hides the glass when focus leaves the tiles (added in onCreate, removed in onDestroy). */
+    private final ViewTreeObserver.OnGlobalFocusChangeListener glassFocusListener = (oldF, newF) -> {
+        boolean onTile = newF != null && newF.getId() == R.id.card;
+        if (!onTile) hideGlass();
+    };
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
@@ -956,11 +1007,21 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        // recreate() keeps the window: a listener left on its tree would keep this activity alive with all its views.
+        ViewTreeObserver tree = getWindow().getDecorView().getViewTreeObserver();
+        if (tree.isAlive()) {
+            tree.removeOnGlobalFocusChangeListener(glassFocusListener);
+            if (soundFocusListener != null) tree.removeOnGlobalFocusChangeListener(soundFocusListener);
+        }
+        if (soundFocusListener != null && root != null) {
+            ViewTreeObserver rootTree = root.getViewTreeObserver();
+            if (rootTree.isAlive()) rootTree.removeOnGlobalFocusChangeListener(soundFocusListener);
+        }
         GlassBackdrop.detachAll();
         if (bootSplash) unregisterReceiver(screenOnReceiver);
         if (sounds != null) sounds.release();
         wallpaperPlayer.close();
-        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        ConnectivityManager cm = getApplicationContext().getSystemService(ConnectivityManager.class);   // as registered
         TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
         if (tim != null) tim.unregisterCallback(inputCallback);
         if (cm != null) {
@@ -2675,7 +2736,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         int flame = 0;
         boolean steady = false;
         try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            ConnectivityManager cm = (ConnectivityManager) getApplicationContext().getSystemService(Context.CONNECTIVITY_SERVICE);
             boolean wifi = false, ethernet = false;
             // All networks, not just the active one: with a VPN up the active network is the VPN itself.
             for (Network net : cm != null ? cm.getAllNetworks() : new Network[0]) {

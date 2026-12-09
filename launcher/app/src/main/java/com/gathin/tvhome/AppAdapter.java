@@ -474,6 +474,12 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     int appCount() { return items.size(); }
 
+    /** Drops every tile (MainActivity.onTrimMemory); reload() builds them again when Home comes back. */
+    void clear() {
+        items.clear();
+        notifyDataSetChanged();
+    }
+
     boolean isLibraryAt(int position) { return showLibrary && position == items.size(); }
 
     @Override public int getItemViewType(int position) { return isLibraryAt(position) ? 1 : 0; }

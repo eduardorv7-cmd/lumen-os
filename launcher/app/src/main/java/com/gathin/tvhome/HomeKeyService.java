@@ -1,7 +1,11 @@
 package com.gathin.tvhome;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.UserManager;
 import android.provider.Settings;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
@@ -26,16 +30,60 @@ public class HomeKeyService extends AccessibilityService {
     private boolean settingsPanel;
     /** app_keys, the same map InputKeyService reads, for setups that run only this service. */
     private Map<Integer, String> appKeys = Collections.emptyMap();
+    /** Waiting for the user unlock at boot before the config can be read; null otherwise. */
+    private BroadcastReceiver unlockReceiver;
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         settingsScancodes = getResources().getIntArray(R.array.settings_key_scancodes);
+        // The service is directBootAware: Android 11 skips a service that is not while the user is still locked
+        // at boot (right after a reboot or a power cut), writes accessibility_enabled=0 and, on TCL firmware, never
+        // binds it after the unlock, so the remote's buttons stopped working. Config.load reads credential-protected
+        // storage, so wait for the unlock before reading it.
+        UserManager users = getSystemService(UserManager.class);
+        if (users == null || users.isUserUnlocked()) {
+            loadConfig();
+            return;
+        }
+        unlockReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                stopWaitingForUnlock();
+                loadConfig();
+            }
+        };
+        registerReceiver(unlockReceiver, new IntentFilter(Intent.ACTION_USER_UNLOCKED));
+        // The unlock may have happened between the check and the registration.
+        if (users.isUserUnlocked()) {
+            stopWaitingForUnlock();
+            loadConfig();
+        }
+    }
+
+    private void stopWaitingForUnlock() {
+        if (unlockReceiver == null) return;
+        unregisterReceiver(unlockReceiver);
+        unlockReceiver = null;
+    }
+
+    private void loadConfig() {
         // Keycodes and the panel choice can also come from a theme; theme.sh restarts this service.
         Config config = Config.load(this);
         settingsKeycodes = config.settingsKeycodes;
         settingsPanel = config.settingsKeyPanel;
         appKeys = RemoteKeys.parseAppKeys(config.appKeys);
+        // Note that this helper runs, so Home can put it back after a force stop (ServiceRepair). Here, not in
+        // onServiceConnected: the note is in credential-protected storage too, readable only after the unlock.
+        ServiceRepair.connected(this, getClass());
+    }
+
+    /** Unbound by Android: the user turned the helper off, so Home doesn't put it back (ServiceRepair). */
+    @Override
+    public boolean onUnbind(Intent intent) {
+        stopWaitingForUnlock();
+        ServiceRepair.disconnected(this, getClass());
+        return super.onUnbind(intent);
     }
 
     private boolean isSettingsKey(KeyEvent event) {
