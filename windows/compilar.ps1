@@ -191,4 +191,5 @@ $apk = Join-Path $Src 'app\build\outputs\apk\release\app-release.apk'
 if ($code -eq 0 -and (Test-Path $apk)) {
   Copy-Item $apk (Join-Path $Dist 'lumen-os.apk') -Force
   Say "LISTO: dist\lumen-os.apk  ($([int]((Get-Item $apk).Length/1KB)) KB). Ahora: INSTALAR.bat" Green
+  Say "IMPORTANTE: respalda $env:USERPROFILE\.android\debug.keystore (OneDrive o pendrive). Sin esa llave la proxima actualizacion obliga a desinstalar y se pierden Mi lista y los ajustes." Magenta
 } else { Say "La compilacion fallo (exit $code). Revisa el error de arriba." Red }

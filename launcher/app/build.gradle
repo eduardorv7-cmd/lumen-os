@@ -19,8 +19,8 @@ android {
         applicationId providers.gradleProperty('launcherApplicationId').getOrElse('com.gathin.tvhome')
         minSdk 26
         targetSdk 34
-        versionCode 5
-        versionName '2.4'
+        versionCode 6
+        versionName '2.5'
         resValue 'string', 'tmdb_key', lumenValue('tmdb_key', '')
         resValue 'string', 'tmdb_region', lumenValue('tmdb_region', '')
         resValue 'string', 'youtube_key', lumenValue('youtube_key', '')

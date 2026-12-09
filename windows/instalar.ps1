@@ -24,7 +24,27 @@ Say 'Optimizando para el procesador del TV (1-2 min) ...' Cyan
 A $tv @('shell', 'cmd', 'package', 'compile', '-m', 'speed', '-f', 'com.gathin.tvhome') | Out-Null
 
 # 2. Botones del control (Netflix, YouTube, engranaje) sin el Inicio de Google: servicio de accesibilidad.
-A $tv @('shell', 'settings', 'put', 'secure', 'enabled_accessibility_services', 'com.gathin.tvhome/.HomeKeyService') | Out-Null
+# TCL bloquea el arranque de apps al encender sin AUTO_START (o APP_AUTO_START); sin write-settings el permiso se
+# pierde en el siguiente reinicio. WRITE_SECURE_SETTINGS deja que Lumen vuelva a encender el servicio si una
+# limpieza, un corte de luz o un reinicio lo apagan (ServiceRepair). Un comando por llamada y sin comillas
+# dentro: Windows PowerShell 5.1 se come las comillas dobles de los argumentos.
+$svc = 'com.gathin.tvhome/.HomeKeyService'
+A $tv @('shell', 'cmd', 'appops', 'set', 'com.gathin.tvhome', 'AUTO_START', 'allow') | Out-Null
+A $tv @('shell', 'cmd', 'appops', 'set', 'com.gathin.tvhome', 'APP_AUTO_START', 'allow') | Out-Null
+A $tv @('shell', 'appops', 'write-settings') | Out-Null
+A $tv @('shell', 'pm', 'grant', 'com.gathin.tvhome', 'android.permission.WRITE_SECURE_SETTINGS') | Out-Null
+$lista = ((A $tv @('shell', 'settings', 'get', 'secure', 'enabled_accessibility_services')) -split "`r?`n" | Select-Object -First 1).Trim()
+if ($lista -like '*HomeKeyService*') {
+  # Ya estaba: se quita y se vuelve a poner para que Android borre la marca de "servicio caido" y lo enlace.
+  A $tv @('shell', 'settings', 'delete', 'secure', 'enabled_accessibility_services') | Out-Null
+  A $tv @('shell', 'settings', 'put', 'secure', 'accessibility_enabled', '0') | Out-Null
+  Start-Sleep 1
+  A $tv @('shell', 'settings', 'put', 'secure', 'enabled_accessibility_services', $lista) | Out-Null
+} elseif (-not $lista -or $lista -eq 'null') {
+  A $tv @('shell', 'settings', 'put', 'secure', 'enabled_accessibility_services', $svc) | Out-Null
+} else {
+  A $tv @('shell', 'settings', 'put', 'secure', 'enabled_accessibility_services', "${lista}:$svc") | Out-Null
+}
 A $tv @('shell', 'settings', 'put', 'secure', 'accessibility_enabled', '1') | Out-Null
 
 # Salvapantallas Lumen OS (fotos de tus apps + reloj). El anterior se guarda para DESHACER.

@@ -16,6 +16,10 @@
          FINE" rule does not apply here. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
         tools:ignore="CoarseFineLocation" />
+    <!-- Puts the remote's helper (HomeKeyService) back after a force stop took it off the enabled list
+         (ServiceRepair). Granted with pm grant by INSTALAR; without it nothing is restored. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- Android 11+ package visibility: lets the launcher list the TV apps it shows as tiles, and the
          apps that declare a module card (docs/specs/card.md). -->
@@ -91,6 +95,7 @@
         <service
             android:name=".HomeKeyService"
             android:label="@string/home_key_name"
+            android:directBootAware="true"
             android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

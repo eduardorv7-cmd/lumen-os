@@ -325,6 +325,11 @@ final class Picks {
         });
     }
 
+    /** Low memory while Home is in the background: the decoded backdrops go; they come back from the disk cache. */
+    void releaseMemory() {
+        memory.clear();
+    }
+
     /** The backdrop, from memory, disk or the network; the callback runs on the main thread (null on failure). */
     void image(Pick p, java.util.function.Consumer<Bitmap> done) {
         Bitmap b = memory.get(p.backdrop);
