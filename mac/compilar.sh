@@ -67,3 +67,4 @@ say "> ./gradlew assembleRelease (la primera vez descarga Gradle 8.9)" 33
 ./gradlew assembleRelease --console=plain || { say "La compilacion fallo." 31; exit 1; }
 mkdir -p "$DIST" && cp app/build/outputs/apk/release/app-release.apk "$DIST/lumen-os.apk"
 say "LISTO: dist/lumen-os.apk. Ahora: mac/instalar.sh" 32
+say "IMPORTANTE: respalda ~/.android/debug.keystore (OneDrive o pendrive). Sin esa llave la proxima actualizacion obliga a desinstalar y se pierden Mi lista y los ajustes." 35
